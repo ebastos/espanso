@@ -64,10 +64,24 @@ jobs:
             --workspace \
             --exclude espanso-modulo \
             --exclude espanso-ipc \
+            --exclude espanso-gui \
             --no-default-features \
             --features vendored-tls
       - name: Clippy
-        run: cargo clippy --all-targets --features=modulo,vendored-tls -- --deny warnings
+        run: cargo clippy --all-targets --no-default-features --features=modulo,vendored-tls -- --deny warnings
+      - name: Build (GUI)
+        run: |
+          cargo build \
+            --no-default-features \
+            --features modulo,gui,vendored-tls
+      - name: Test (GUI)
+        run: |
+          cargo test -p espanso-gui --no-default-features --features x11,vendored-tls
+          cargo test -p espanso --no-default-features --features modulo,gui,vendored-tls
+      - name: Clippy (GUI)
+        run: |
+          cargo clippy -p espanso-gui --all-targets --no-default-features --features x11,vendored-tls --no-deps -- --deny warnings
+          cargo clippy -p espanso --all-targets --no-default-features --features modulo,gui,vendored-tls --no-deps -- --deny warnings
       - uses: cachix/install-nix-action@v31
       - name: nix fmt
         run: nix fmt -- --check **/*.nix
@@ -112,10 +126,32 @@ jobs:
             --workspace \
             --exclude espanso-modulo \
             --exclude espanso-ipc \
+            --exclude espanso-gui \
             --no-default-features \
             --features vendored-tls,wayland
       - name: Clippy
-        run: cargo clippy --features=modulo,vendored-tls,wayland -- --deny warnings
+        run: cargo clippy --all-targets --no-default-features --features=modulo,vendored-tls,wayland -- --deny warnings
+      - name: Build (GUI)
+        run: |
+          cargo build \
+            --no-default-features \
+            --features modulo,gui-wayland,vendored-tls,wayland
+      - name: Test (GUI)
+        run: |
+          cargo test -p espanso-gui --no-default-features --features wayland,vendored-tls
+          cargo test -p espanso --no-default-features --features modulo,gui-wayland,vendored-tls,wayland
+      - name: Clippy (GUI)
+        run: |
+          cargo clippy -p espanso-gui --all-targets --no-default-features --features wayland,vendored-tls --no-deps -- --deny warnings
+          cargo clippy -p espanso --all-targets --no-default-features --features modulo,gui-wayland,vendored-tls,wayland --no-deps -- --deny warnings
+      - name: Verify zero X11 crates with Wayland GUI
+        run: |
+          set -euo pipefail
+          tree_out="$(cargo tree -p espanso --no-default-features --features modulo,gui-wayland,vendored-tls,wayland)"
+          if printf '%s\n' "$tree_out" | grep -iE 'x11|xcb|tiny-xlib'; then
+            echo "Unexpected X11 crate dependency found in Wayland GUI build!"
+            exit 1
+          fi
       # leaving this nix because is quite fast. macOS in the other hand takes
       # an hour to complete
       - uses: cachix/install-nix-action@v31
@@ -146,6 +182,18 @@ jobs:
         run: |
           cargo clippy --target=aarch64-apple-darwin -- --deny warnings
           cargo clippy --target=x86_64-apple-darwin -- --deny warnings
+      - name: Build (GUI)
+        run: |
+          cargo build --target aarch64-apple-darwin --features gui
+          cargo build --target x86_64-apple-darwin --features gui
+      - name: Test (GUI)
+        run: |
+          cargo test -p espanso-gui
+          cargo test -p espanso --features gui
+      - name: Clippy (GUI)
+        run: |
+          cargo clippy -p espanso-gui --all-targets --no-deps -- --deny warnings
+          cargo clippy -p espanso --all-targets --features gui --no-deps -- --deny warnings
 
   windows:
     runs-on: windows-latest
@@ -165,3 +213,13 @@ jobs:
           cargo build
       - name: Clippy
         run: cargo clippy -- --deny warnings
+      - name: Build (GUI)
+        run: cargo build --features gui
+      - name: Test (GUI)
+        run: |
+          cargo test -p espanso-gui
+          cargo test -p espanso --features gui
+      - name: Clippy (GUI)
+        run: |
+          cargo clippy -p espanso-gui --all-targets --no-deps -- --deny warnings
+          cargo clippy -p espanso --all-targets --features gui --no-deps -- --deny warnings

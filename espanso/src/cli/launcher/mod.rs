@@ -17,13 +17,15 @@
  * along with espanso.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+use crate::cli::PathsOverrides;
+#[cfg(feature = "modulo")]
+use crate::exit_code::LAUNCHER_CONFIG_DIR_POPULATION_FAILURE;
+#[cfg(any(feature = "modulo", feature = "gui", feature = "gui-wayland"))]
+use crate::exit_code::LAUNCHER_SUCCESS;
+#[cfg(feature = "modulo")]
 use crate::preferences::Preferences;
-use crate::{
-    exit_code::{
-        LAUNCHER_ALREADY_RUNNING, LAUNCHER_CONFIG_DIR_POPULATION_FAILURE, LAUNCHER_SUCCESS,
-    },
-    lock::acquire_daemon_lock,
-};
+use crate::{exit_code::LAUNCHER_ALREADY_RUNNING, lock::acquire_daemon_lock};
+#[cfg(feature = "modulo")]
 use log::error;
 
 use super::{CliModule, CliModuleArgs};
@@ -46,22 +48,44 @@ pub fn new() -> CliModule {
     }
 }
 
+fn handle_already_running(paths_overrides: &PathsOverrides) -> i32 {
+    #[cfg(any(feature = "gui", feature = "gui-wayland"))]
+    {
+        match crate::gui::spawn_gui_process(None, paths_overrides, false) {
+            Ok(()) => LAUNCHER_SUCCESS,
+            Err(err) => {
+                eprintln!("failed to launch espanso gui: {err:?}");
+                #[cfg(feature = "modulo")]
+                util::show_already_running_warning()
+                    .expect("unable to show already running warning");
+                LAUNCHER_ALREADY_RUNNING
+            }
+        }
+    }
+
+    #[cfg(not(any(feature = "gui", feature = "gui-wayland")))]
+    {
+        let _ = paths_overrides;
+        #[cfg(feature = "modulo")]
+        util::show_already_running_warning().expect("unable to show already running warning");
+        LAUNCHER_ALREADY_RUNNING
+    }
+}
+
 #[cfg(feature = "modulo")]
 fn launcher_main(args: CliModuleArgs) -> i32 {
     use espanso_modulo::wizard::{MigrationResult, WizardHandlers, WizardOptions};
     let paths = args.paths.expect("missing paths in launcher main");
-
-    // If espanso is already running, show a warning
-    let lock_file = acquire_daemon_lock(&paths.runtime);
-    if lock_file.is_none() {
-        util::show_already_running_warning().expect("unable to show already running warning");
-        return LAUNCHER_ALREADY_RUNNING;
-    }
-    drop(lock_file);
-
     let paths_overrides = args
         .paths_overrides
         .expect("missing paths overrides in launcher main");
+
+    // If espanso is already running, open the GUI or show a warning
+    let lock_file = acquire_daemon_lock(&paths.runtime);
+    if lock_file.is_none() {
+        return handle_already_running(&paths_overrides);
+    }
+    drop(lock_file);
     let icon_paths =
         crate::icon::load_icon_paths(&paths.runtime).expect("unable to load icon paths");
 
@@ -200,7 +224,18 @@ fn launcher_main(args: CliModuleArgs) -> i32 {
 }
 
 #[cfg(not(feature = "modulo"))]
-fn launcher_main(_: CliModuleArgs) -> i32 {
+fn launcher_main(args: CliModuleArgs) -> i32 {
+    let paths = args.paths.expect("missing paths in launcher main");
+    let paths_overrides = args
+        .paths_overrides
+        .expect("missing paths overrides in launcher main");
+
+    let lock_file = acquire_daemon_lock(&paths.runtime);
+    if lock_file.is_none() {
+        return handle_already_running(&paths_overrides);
+    }
+    drop(lock_file);
+
     // TODO: handle what happens here
     unimplemented!();
 }

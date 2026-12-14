@@ -47,10 +47,11 @@ jobs:
             --workspace \
             --exclude espanso-modulo \
             --exclude espanso-ipc \
+            --exclude espanso-gui \
             --no-default-features \
             --features vendored-tls
       - name: Clippy
-        run: cargo clippy --all-targets --features=modulo,vendored-tls -- --deny warnings
+        run: cargo clippy --all-targets --no-default-features --features=modulo,vendored-tls -- --deny warnings
       # - uses: cachix/install-nix-action@v31
       #   - name: nix fmt
       #     run: nix fmt -- --check **/*.nix
@@ -89,6 +90,16 @@ jobs:
             --features modulo,native-tls
       - name: Clippy
         run: cargo clippy -p espanso --release --no-default-features --features modulo,native-tls -- --deny warnings
+      - name: Build (GUI)
+        run: cargo build -p espanso --release --no-default-features --features modulo,gui,native-tls
+      - name: Test (GUI)
+        run: |
+          cargo test -p espanso-gui --release
+          cargo test -p espanso --release --no-default-features --features modulo,gui,native-tls
+      - name: Clippy (GUI)
+        run: |
+          cargo clippy -p espanso-gui --all-targets --release --no-deps -- --deny warnings
+          cargo clippy -p espanso --all-targets --release --no-default-features --features modulo,gui,native-tls --no-deps -- --deny warnings
       - name: Build resources
         shell: pwsh
         run: |

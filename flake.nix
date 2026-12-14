@@ -30,6 +30,7 @@
         formatter = pkgs.nixfmt;
         packages = {
           espanso = pkgs.callPackage ./nix/espanso.nix { };
+          espanso-gui = pkgs.callPackage ./nix/espanso.nix { guiSupport = true; };
           default = self.packages.${system}.espanso;
         }
         // (nixpkgs.lib.optionalAttrs pkgs.stdenv.isLinux {
@@ -38,6 +39,10 @@
               waylandSupport = true;
             }
           );
+          espanso-wayland-gui = pkgs.callPackage ./nix/espanso.nix {
+            waylandSupport = true;
+            guiSupport = true;
+          };
         });
         devShells =
           let

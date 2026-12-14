@@ -71,6 +71,15 @@ matches:
   - triggers: [":test1", ":test2"]
     replace: "These both expand to the same thing"
 ```
+
+## Desktop GUI (Optional)
+
+Espanso includes an optional standalone desktop GUI (`espanso-gui`) for managing matches, settings, packages, trigger testing, and logs. It is opt-in via the `gui` feature (or `gui-wayland` on Linux Wayland):
+
+```bash
+cargo run --features gui -- gui
+```
+
 ## Team Members and Contributors
 
 ### Team
