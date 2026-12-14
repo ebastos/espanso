@@ -107,7 +107,6 @@ pub enum SettingsMessage {
 pub enum PendingSettingsAction {
     SelectProfile(PathBuf),
     SelectTab(SettingsTab),
-    #[allow(dead_code)]
     OpenRawYamlProfile(PathBuf),
     ReloadFromDisk,
 }
@@ -254,7 +253,6 @@ impl SettingsState {
         self.active_tab = tab;
     }
 
-    #[allow(dead_code)]
     pub fn open_raw_yaml_for_profile(&mut self, path: PathBuf) {
         if paths_refer_to_same_file(&self.selected_profile_path, &path)
             && self.active_tab == SettingsTab::RawYaml

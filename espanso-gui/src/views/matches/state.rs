@@ -411,7 +411,6 @@ impl MatchesState {
         }
     }
 
-    #[allow(dead_code)]
     pub fn select_package_filter(&mut self, pkg_name: &str) -> bool {
         let pkg_dir = self.packages_dir.join(pkg_name);
         let preferred = self

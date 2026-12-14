@@ -74,6 +74,16 @@ pub fn query_status_snapshot(
     }
 }
 
+pub fn reload_worker_and_query_status(
+    ipc: &Arc<dyn GuiIpcBridge>,
+    delay: Duration,
+) -> WorkerStatusSnapshot {
+    if let Err(err) = ipc.reload_worker() {
+        warn!("failed to reload worker after package change: {err}");
+    }
+    query_status_snapshot(ipc, Some(delay))
+}
+
 pub fn status_poll_stream() -> impl Stream<Item = AppMessage> {
     iced::stream::channel(2, |mut tx: mpsc::Sender<AppMessage>| async move {
         let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();

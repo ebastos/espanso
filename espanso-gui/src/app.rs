@@ -22,17 +22,20 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use iced::theme::Mode;
-use iced::widget::{column, container, operation, row, rule, text};
+use iced::widget::{column, container, operation, row, rule};
 use iced::{Element, Length, Padding, Subscription, Task, Theme};
 
-use crate::runtime::{query_status_snapshot, spawn_blocking_task, status_poll_stream};
-use crate::theme::{
-    build_theme, card_container, divider_style, BadgeTone, EspansoColors, ThemePreference,
+use crate::runtime::{
+    query_status_snapshot, reload_worker_and_query_status, spawn_blocking_task, status_poll_stream,
 };
+use crate::theme::{build_theme, divider_style, BadgeTone, EspansoColors, ThemePreference};
 use crate::views::common::ViewAction;
+use crate::views::logs::{self, state::LogsTab, LogsEffect, LogsMessage, LogsState};
 use crate::views::matches::{self, state::MatchesState, MatchesMessage};
+use crate::views::packages::{self, PackagesEffect, PackagesMessage, PackagesState};
 use crate::views::settings::{self, state::SettingsTab, SettingsMessage, SettingsState};
 use crate::views::status_bar::{self, StatusBarMessage};
+use crate::views::tester::{self, TesterMessage, TesterState};
 use crate::views::widgets::{dismissible_banner, sidebar_panel};
 use crate::{GuiIpcBridge, GuiLaunchOptions, GuiSection, WorkerStatusSnapshot};
 
@@ -57,6 +60,9 @@ pub struct EspansoApp {
     status_poll_in_flight: bool,
     matches: MatchesState,
     settings: SettingsState,
+    packages: PackagesState,
+    tester: TesterState,
+    logs: LogsState,
     banner: Option<Banner>,
 }
 
@@ -66,6 +72,9 @@ pub enum AppMessage {
     StatusBar(StatusBarMessage),
     Matches(MatchesMessage),
     Settings(SettingsMessage),
+    Packages(PackagesMessage),
+    Tester(TesterMessage),
+    Logs(LogsMessage),
     Keyboard(iced::keyboard::Event),
     SystemThemeDetected(Mode),
     StatusTick,
@@ -87,6 +96,12 @@ impl EspansoApp {
                 options.packages_dir.clone(),
             ),
             settings: SettingsState::new(options.config_dir.clone()),
+            packages: PackagesState::new(options.packages_dir.clone(), options.runtime_dir.clone()),
+            tester: TesterState::with_packages_dir(
+                options.config_dir.clone(),
+                options.packages_dir.clone(),
+            ),
+            logs: LogsState::new(options.config_dir.clone(), options.runtime_dir.clone()),
             options,
             theme_preference: ThemePreference::System,
             system_mode: Mode::None,
@@ -153,6 +168,8 @@ impl EspansoApp {
             Ok(text) => {
                 self.set_banner(BannerKind::Success, text);
                 if refresh {
+                    self.tester.reload();
+                    self.logs.reload_diagnostics();
                     return self.spawn_status_refresh(None);
                 }
             }
@@ -184,12 +201,99 @@ impl EspansoApp {
         self.matches.reload_from_disk();
         self.matches.refresh_clean_editor_from_disk();
         self.settings.reload_from_disk();
+        self.packages.reload_installed();
+        self.tester.reload();
+        self.logs.reload_all();
         self.spawn_ipc_action(
             "Requested worker configuration reload and refreshed files.",
             "Unable to reload worker",
             true,
             |ipc| ipc.reload_worker(),
         )
+    }
+
+    fn handle_packages_effect(&mut self, effect: PackagesEffect) -> Task<AppMessage> {
+        match effect {
+            PackagesEffect::None => Task::none(),
+            PackagesEffect::FetchHubIndex { force_refresh } => {
+                let dir = self.packages.runtime_dir.clone();
+                spawn_blocking_task(
+                    move || packages::execute_fetch_hub_index(&dir, force_refresh),
+                    |r| {
+                        AppMessage::Packages(PackagesMessage::HubIndexLoaded(r.unwrap_or_else(Err)))
+                    },
+                )
+            }
+            PackagesEffect::InstallPackage(req) => {
+                let (pdir, rdir, name) = (
+                    self.packages.packages_dir.clone(),
+                    self.packages.runtime_dir.clone(),
+                    req.name.clone(),
+                );
+                spawn_blocking_task(
+                    move || packages::execute_install(&pdir, &rdir, &req),
+                    move |r| {
+                        AppMessage::Packages(PackagesMessage::InstallFinished {
+                            name,
+                            result: r.unwrap_or_else(Err),
+                        })
+                    },
+                )
+            }
+            PackagesEffect::InspectPackageMatches(pkg) => {
+                self.active_section = GuiSection::Matches;
+                if !self.matches.select_package_filter(&pkg) {
+                    self.set_banner(
+                        BannerKind::Warning,
+                        format!("No match files found for package '{pkg}'."),
+                    );
+                }
+                Task::none()
+            }
+            PackagesEffect::NotifySuccess(text) => {
+                self.matches.reload_from_disk();
+                self.matches.refresh_clean_editor_from_disk();
+                self.tester.reload();
+                self.logs.reload_diagnostics();
+                self.set_banner(BannerKind::Success, text);
+                self.status_poll_in_flight = true;
+                let ipc = Arc::clone(&self.options.ipc);
+                spawn_blocking_task(
+                    move || reload_worker_and_query_status(&ipc, POST_IPC_REFRESH_DELAY),
+                    |res| AppMessage::StatusLoaded(res.unwrap_or_default()),
+                )
+            }
+            PackagesEffect::NotifyError(text) => {
+                self.set_banner(BannerKind::Danger, text);
+                Task::none()
+            }
+        }
+    }
+
+    fn handle_logs_effect(&mut self, effect: LogsEffect) -> Task<AppMessage> {
+        match effect {
+            LogsEffect::None => Task::none(),
+            LogsEffect::CopyToClipboard(text) => {
+                self.set_banner(
+                    BannerKind::Success,
+                    "Copied diagnostic summary to clipboard".into(),
+                );
+                iced::clipboard::write(text)
+            }
+            LogsEffect::OpenRawFile {
+                path,
+                is_config_file,
+            } => {
+                if is_config_file {
+                    self.active_section = GuiSection::Settings;
+                    self.settings.open_raw_yaml_for_profile(path);
+                } else {
+                    self.active_section = GuiSection::Matches;
+                    self.matches.open_raw_yaml_for_file(&path);
+                }
+                Task::none()
+            }
+        }
     }
 
     fn handle_keyboard_event(&mut self, event: iced::keyboard::Event) -> Task<AppMessage> {
@@ -247,6 +351,13 @@ impl EspansoApp {
         match message {
             AppMessage::Navigate(section) => {
                 self.active_section = section;
+                if section == GuiSection::Logs {
+                    match self.logs.active_tab {
+                        LogsTab::Diagnostics => self.logs.reload_diagnostics(),
+                        LogsTab::Logs => self.logs.reload_logs(),
+                        LogsTab::Stats => self.logs.reload_stats(),
+                    }
+                }
                 Task::none()
             }
             AppMessage::StatusBar(msg) => self.handle_status_bar(msg),
@@ -258,12 +369,50 @@ impl EspansoApp {
                 let action = settings::update(&mut self.settings, msg);
                 self.handle_view_action(action, true)
             }
+            AppMessage::Packages(msg) => {
+                let e = packages::update(&mut self.packages, msg);
+                self.handle_packages_effect(e)
+            }
+            AppMessage::Tester(msg) => {
+                let action = tester::update(&mut self.tester, msg);
+                let action_task = self.handle_view_action(action, false);
+                if let Some(req) = self.tester.take_pending_unsafe_request() {
+                    let profile_id = req.profile_id;
+                    let eval_task = spawn_blocking_task(
+                        move || {
+                            tester::evaluate_unsafe_snapshot(
+                                req.config_dir,
+                                req.packages_dir,
+                                req.profile_id,
+                                req.input,
+                            )
+                        },
+                        move |res| {
+                            let eval = res.unwrap_or_else(|err| {
+                                tester::TesterEvaluation::error(profile_id, err, true)
+                            });
+                            AppMessage::Tester(TesterMessage::UnsafeEvalFinished(eval))
+                        },
+                    );
+                    Task::batch([action_task, eval_task])
+                } else {
+                    action_task
+                }
+            }
+            AppMessage::Logs(msg) => {
+                let e = logs::update(&mut self.logs, msg, &self.options.version, &self.status);
+                self.handle_logs_effect(e)
+            }
             AppMessage::Keyboard(event) => self.handle_keyboard_event(event),
             AppMessage::SystemThemeDetected(mode) => {
                 self.system_mode = mode;
                 Task::none()
             }
             AppMessage::StatusTick => {
+                if self.active_section == GuiSection::Logs && self.logs.active_tab == LogsTab::Logs
+                {
+                    self.logs.reload_logs();
+                }
                 if self
                     .banner
                     .as_ref()
@@ -324,6 +473,8 @@ impl EspansoApp {
             }
             StatusBarMessage::OpenLogs => {
                 self.active_section = GuiSection::Logs;
+                self.logs.active_tab = LogsTab::Diagnostics;
+                self.logs.reload_diagnostics();
                 Task::none()
             }
         }
@@ -393,21 +544,11 @@ impl EspansoApp {
             GuiSection::Settings => {
                 settings::view(&self.settings, &theme).map(AppMessage::Settings)
             }
-            GuiSection::Packages => placeholder_view(
-                "Packages",
-                "Browse, install, and update Espanso Hub and Git packages.",
-                &c,
-            ),
-            GuiSection::Tester => placeholder_view(
-                "Trigger Tester",
-                "Test triggers and regexes live against your active configuration.",
-                &c,
-            ),
-            GuiSection::Logs => placeholder_view(
-                "Logs & Diagnostics",
-                "Inspect live worker logs, configuration diagnostics, and match statistics.",
-                &c,
-            ),
+            GuiSection::Packages => {
+                packages::view(&self.packages, &theme).map(AppMessage::Packages)
+            }
+            GuiSection::Tester => tester::view(&self.tester, &theme).map(AppMessage::Tester),
+            GuiSection::Logs => logs::view(&self.logs, &theme).map(AppMessage::Logs),
         };
         workspace = workspace.push(
             container(content)
@@ -428,24 +569,6 @@ impl EspansoApp {
             .height(Length::Fill)
             .into()
     }
-}
-
-fn placeholder_view<'a>(
-    title: &'a str,
-    description: &'a str,
-    c: &EspansoColors,
-) -> Element<'a, AppMessage> {
-    container(
-        column![
-            text(title).size(20).color(c.text_primary),
-            text(description).size(13).color(c.text_secondary),
-        ]
-        .spacing(8),
-    )
-    .padding(24)
-    .width(Length::Fill)
-    .style(card_container)
-    .into()
 }
 
 #[cfg(test)]

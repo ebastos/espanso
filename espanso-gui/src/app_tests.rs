@@ -353,3 +353,276 @@ fn reload_while_dirty_preserves_unsaved_match_and_settings_buffers() {
         "unsaved match edit"
     );
 }
+
+#[test]
+fn cross_view_navigation_and_post_save_refresh_work() {
+    use crate::views::matches::editor::EditorMode;
+    use crate::views::matches::state::{FileFilter, PendingMatchNavigation};
+    use crate::views::settings::state::PendingSettingsAction;
+    use crate::views::tester::TesterMessage;
+
+    let dir = TempDir::new("espanso_gui_cross_view_test").unwrap();
+    let cfg_dir = dir.path().join("config");
+    let match_dir = dir.path().join("match");
+    let pkg_dir = match_dir.join("packages").join("demo-pkg");
+    let runtime_dir = dir.path().join("runtime");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    std::fs::create_dir_all(&pkg_dir).unwrap();
+    std::fs::create_dir_all(&runtime_dir).unwrap();
+
+    std::fs::write(cfg_dir.join("default.yml"), "enable: true\n").unwrap();
+    let bad_app_cfg = cfg_dir.join("bad_app.yml");
+    std::fs::write(&bad_app_cfg, "filter_title: [\nunclosed\n").unwrap();
+
+    std::fs::write(
+        match_dir.join("base.yml"),
+        "matches:\n  - trigger: \":base\"\n    replace: \"base-ok\"\n",
+    )
+    .unwrap();
+    let broken_match = match_dir.join("broken.yml");
+    std::fs::write(&broken_match, "matches:\n  - trigger: \":fixed\"\n").unwrap();
+
+    std::fs::write(
+        pkg_dir.join("_manifest.yml"),
+        "name: demo-pkg\ntitle: Demo Pkg\ndescription: Demo\nversion: 1.0.0\nauthor: Test\n",
+    )
+    .unwrap();
+    std::fs::write(pkg_dir.join("_pkgsource.yml"), "hub\n").unwrap();
+    let pkg_match_file = pkg_dir.join("package.yml");
+    std::fs::write(
+        &pkg_match_file,
+        "matches:\n  - trigger: \":pkgdemo\"\n    replace: \"from-pkg\"\n",
+    )
+    .unwrap();
+
+    std::fs::write(
+        runtime_dir.join("espanso.log"),
+        "12:00:00 [worker(1)] [INFO] initial log\n",
+    )
+    .unwrap();
+
+    let ipc = Arc::new(MockIpc {
+        enabled: AtomicBool::new(true),
+        reloads: AtomicUsize::new(0),
+        errors: 2,
+    });
+
+    let mut app = EspansoApp::new(GuiLaunchOptions {
+        config_dir: dir.path().to_path_buf(),
+        packages_dir: match_dir.join("packages"),
+        runtime_dir: runtime_dir.clone(),
+        initial_section: GuiSection::Packages,
+        version: "2.4.1".to_string(),
+        icon_path: None,
+        ipc,
+    });
+
+    // Initial diagnostics should report both bad_app.yml and broken.yml.
+    assert_eq!(app.logs.diagnostics.len(), 2);
+
+    // 1. InspectPackageMatches switches to Matches and filters to demo-pkg/package.yml.
+    let _ = app.update(AppMessage::Packages(PackagesMessage::InspectMatches(
+        "demo-pkg".to_string(),
+    )));
+    assert_eq!(app.active_section, GuiSection::Matches);
+    assert_eq!(
+        app.matches.selected_file_filter,
+        FileFilter::File(pkg_match_file)
+    );
+    let filtered = app.matches.filtered_items();
+    assert_eq!(filtered.len(), 1);
+    assert_eq!(filtered[0].triggers_display, vec![":pkgdemo"]);
+
+    // 2. Status-bar error badge switches to Logs -> Diagnostics tab.
+    let _ = app.update(AppMessage::Logs(LogsMessage::SelectTab(LogsTab::Logs)));
+    assert_eq!(app.logs.active_tab, LogsTab::Logs);
+    let _ = app.update(AppMessage::StatusBar(StatusBarMessage::OpenLogs));
+    assert_eq!(app.active_section, GuiSection::Logs);
+    assert_eq!(app.logs.active_tab, LogsTab::Diagnostics);
+
+    // 3. OpenRawFile (match file) opens Matches Raw YAML and respects unsaved-edit guard.
+    let _ = app.update(AppMessage::Logs(LogsMessage::OpenRawFile {
+        path: broken_match.clone(),
+        is_config_file: false,
+    }));
+    assert_eq!(app.active_section, GuiSection::Matches);
+    assert_eq!(
+        app.matches.editor.as_ref().unwrap().mode,
+        EditorMode::RawYaml
+    );
+    assert_eq!(
+        app.matches.editor.as_ref().unwrap().target_file,
+        broken_match
+    );
+
+    // Dirty raw YAML -> guard blocks switching to base.yml
+    app.matches
+        .editor
+        .as_mut()
+        .unwrap()
+        .set_raw_yaml_programmatic(
+            "matches:\n  - trigger: \":fixed\"\n    replace: \"fixed-ok\"\n",
+        );
+    let _ = app.update(AppMessage::Logs(LogsMessage::OpenRawFile {
+        path: match_dir.join("base.yml"),
+        is_config_file: false,
+    }));
+    assert!(matches!(
+        app.matches.pending_discard.pending(),
+        Some(PendingMatchNavigation::OpenRawYamlFile(_))
+    ));
+    assert_eq!(
+        app.matches.editor.as_ref().unwrap().target_file,
+        broken_match
+    );
+    let _ = app.update(AppMessage::Matches(MatchesMessage::CancelDiscardPending));
+
+    // Saving broken.yml refreshes Tester and Logs diagnostics immediately.
+    let _ = app.update(AppMessage::Matches(MatchesMessage::Save));
+    assert!(
+        app.logs.diagnostics.iter().all(|d| d.file != broken_match),
+        "broken.yml diagnostic should clear after save"
+    );
+    let _ = app.update(AppMessage::Tester(TesterMessage::InputChanged(
+        ":fixed".to_string(),
+    )));
+    assert_eq!(
+        app.tester.last_eval.as_ref().unwrap().hits[0].rendered_output,
+        "fixed-ok"
+    );
+
+    // 4. OpenRawFile (config file) opens Settings on that profile in RawYaml and respects guards.
+    let _ = app.update(AppMessage::Logs(LogsMessage::OpenRawFile {
+        path: bad_app_cfg.clone(),
+        is_config_file: true,
+    }));
+    assert_eq!(app.active_section, GuiSection::Settings);
+    assert_eq!(app.settings.selected_profile_path, bad_app_cfg);
+    assert_eq!(app.settings.active_tab, SettingsTab::RawYaml);
+
+    app.settings
+        .set_raw_yaml_programmatic("filter_title: \"Notes\"\n");
+    let _ = app.update(AppMessage::Logs(LogsMessage::OpenRawFile {
+        path: cfg_dir.join("default.yml"),
+        is_config_file: true,
+    }));
+    assert!(matches!(
+        app.settings.pending_discard.pending(),
+        Some(PendingSettingsAction::OpenRawYamlProfile(_))
+    ));
+    assert_eq!(app.settings.selected_profile_path, bad_app_cfg);
+    let _ = app.update(AppMessage::Settings(SettingsMessage::CancelPendingAction));
+
+    // Saving bad_app.yml clears the config diagnostic and updates Tester profiles.
+    let _ = app.update(AppMessage::Settings(SettingsMessage::SaveRawYaml));
+    assert_eq!(app.logs.diagnostics.len(), 0);
+    assert!(app
+        .tester
+        .profiles
+        .iter()
+        .any(|p| p.label.contains("bad_app.yml")));
+
+    // 5. ConfirmUninstall refreshes matches, tester, logs, and schedules background worker reload.
+    let _ = app.update(AppMessage::Packages(PackagesMessage::ConfirmUninstall(
+        "demo-pkg".to_string(),
+    )));
+    assert_eq!(
+        app.banner.as_ref().map(|b| &b.kind),
+        Some(&BannerKind::Success)
+    );
+    assert!(app.status_poll_in_flight);
+    assert!(!app
+        .matches
+        .items
+        .iter()
+        .any(|item| item.triggers_display.contains(&":pkgdemo".to_string())));
+
+    // 6. StatusTick refreshes logs when on Logs -> Live Logs tab.
+    let _ = app.update(AppMessage::Navigate(GuiSection::Logs));
+    let _ = app.update(AppMessage::Logs(LogsMessage::SelectTab(LogsTab::Logs)));
+    std::fs::write(
+        runtime_dir.join("espanso.log"),
+        "12:00:00 [worker(1)] [INFO] initial log\n12:00:05 [worker(1)] [WARN] ticked line\n",
+    )
+    .unwrap();
+    let _ = app.update(AppMessage::StatusTick);
+    assert_eq!(app.logs.log_entries.len(), 2);
+    assert!(app.logs.log_entries[1].raw.contains("ticked line"));
+}
+
+#[test]
+fn tester_run_unsafe_vars_queues_async_without_blocking_and_finish_updates_eval() {
+    use crate::views::tester::{evaluate_unsafe_snapshot, TesterMessage};
+
+    let dir = TempDir::new("espanso_gui_tester_unsafe_test").unwrap();
+    let cfg_dir = dir.path().join("config");
+    let match_dir = dir.path().join("match");
+    let packages_dir = match_dir.join("packages");
+    std::fs::create_dir_all(&cfg_dir).unwrap();
+    std::fs::create_dir_all(&match_dir).unwrap();
+    std::fs::create_dir_all(&packages_dir).unwrap();
+    std::fs::write(cfg_dir.join("default.yml"), "enable: true\n").unwrap();
+
+    let sentinel = dir.path().join("ran_unsafe.txt");
+    let sentinel_str = sentinel.to_string_lossy().replace('\\', "/");
+    let cmd = if cfg!(target_os = "windows") {
+        format!("echo RAN > \"{sentinel_str}\" && echo done")
+    } else {
+        format!("printf RAN > '{sentinel_str}' && printf done")
+    };
+    std::fs::write(
+        match_dir.join("base.yml"),
+        format!(
+            "matches:\n  - trigger: \":sh\"\n    replace: \"{{{{out}}}}\"\n    vars:\n      - name: out\n        type: shell\n        params:\n          cmd: {cmd:?}\n"
+        ),
+    )
+    .unwrap();
+
+    let ipc = Arc::new(MockIpc {
+        enabled: AtomicBool::new(true),
+        reloads: AtomicUsize::new(0),
+        errors: 0,
+    });
+    let mut app = EspansoApp::new(GuiLaunchOptions {
+        config_dir: dir.path().to_path_buf(),
+        packages_dir: packages_dir.clone(),
+        runtime_dir: dir.path().to_path_buf(),
+        initial_section: GuiSection::Tester,
+        version: "2.4.1".to_string(),
+        icon_path: None,
+        ipc,
+    });
+
+    let _ = app.update(AppMessage::Tester(TesterMessage::InputChanged(
+        ":sh".to_string(),
+    )));
+    assert!(!sentinel.exists());
+    assert!(!app.tester.is_running_unsafe);
+    let safe_eval = app.tester.last_eval.as_ref().unwrap();
+    assert!(safe_eval.hits[0].has_unsafe_vars);
+    assert!(!safe_eval.evaluated_with_unsafe_vars);
+
+    // RunUnsafeVars marks running & drains the pending request into an async Task without blocking.
+    let _task = app.update(AppMessage::Tester(TesterMessage::RunUnsafeVars));
+    assert!(app.tester.is_running_unsafe);
+    assert!(app.tester.take_pending_unsafe_request().is_none());
+    assert!(
+        !sentinel.exists(),
+        "RunUnsafeVars must not execute shell commands synchronously in update()"
+    );
+
+    // Simulate background worker completing and dispatching UnsafeEvalFinished.
+    let eval = evaluate_unsafe_snapshot(
+        dir.path().to_path_buf(),
+        packages_dir,
+        app.tester.selected_profile_id,
+        app.tester.input.clone(),
+    );
+    assert!(sentinel.exists());
+
+    let _ = app.update(AppMessage::Tester(TesterMessage::UnsafeEvalFinished(eval)));
+    assert!(!app.tester.is_running_unsafe);
+    let finished_eval = app.tester.last_eval.as_ref().unwrap();
+    assert!(finished_eval.evaluated_with_unsafe_vars);
+    assert_eq!(finished_eval.hits[0].rendered_output.trim(), "done");
+}

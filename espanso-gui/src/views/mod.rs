@@ -18,10 +18,13 @@
  */
 
 pub mod common;
+pub mod logs;
 pub mod matches;
+pub mod packages;
 pub mod raw_yaml;
 pub mod settings;
 pub mod status_bar;
+pub mod tester;
 pub mod widgets;
 
 use std::path::Path;
