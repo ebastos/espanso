@@ -113,7 +113,7 @@ fn worker_main(args: CliModuleArgs) -> i32 {
     // Initialize stats database and set recorder (configurable, default OFF)
     if config_store.default().stats_enabled() {
         if let Err(err) = crate::cli::stats::init_stats_db_in(&paths.config) {
-            error!("failed to initialize stats database: {}", err);
+            error!("failed to initialize stats database: {err}");
         } else {
             espanso_engine::process::set_global_recorder(Box::new(
                 stats_recorder::DefaultStatsRecorder,

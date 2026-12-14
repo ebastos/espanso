@@ -286,7 +286,7 @@ pub fn init_stats_db_in(base_dir: &Path) -> Result<()> {
                 for rec in receiver {
                     let trigger = rec.trigger; // move once and reuse locally
                     if let Err(e) = upsert_trigger.execute(params![trigger.as_str()]) {
-                        error!("stats: failed to insert trigger: {}", e);
+                        error!("stats: failed to insert trigger: {e}");
                         continue;
                     }
                     let trig_id = select_trigger
@@ -296,7 +296,7 @@ pub fn init_stats_db_in(base_dir: &Path) -> Result<()> {
                         .flatten();
                     if let Some(id) = trig_id {
                         if let Err(e) = insert_expansion.execute(params![id]) {
-                            error!("stats: failed to insert expansion: {}", e);
+                            error!("stats: failed to insert expansion: {e}");
                         }
                     }
                 }

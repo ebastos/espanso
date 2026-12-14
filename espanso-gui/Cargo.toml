@@ -1,0 +1,48 @@
+[package]
+name = "espanso-gui"
+version = "0.1.0"
+authors = ["Federico Terzi and the espanso contributors"]
+license = "GPL-3.0"
+edition = "2021"
+
+[features]
+default = ["x11", "wayland", "native-tls"]
+x11 = ["iced/x11"]
+wayland = ["iced/wayland"]
+native-tls = ["espanso-package/default-tls"]
+vendored-tls = ["espanso-package/rustls-tls"]
+
+[dependencies]
+espanso-config = { path = "../espanso-config" }
+espanso-package = { path = "../espanso-package", default-features = false }
+espanso-match = { path = "../espanso-match" }
+espanso-render = { path = "../espanso-render" }
+iced = { version = "0.14", default-features = false, features = [
+    "wgpu",
+    "tiny-skia",
+    "crisp",
+    "web-colors",
+    "thread-pool",
+    "linux-theme-detection",
+    "image",
+] }
+anyhow.workspace = true
+dirs.workspace = true
+log.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_norway.workspace = true
+serde_json.workspace = true
+opener.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+# macOS 26+ bridges `[NSScreen screens]` as a Swift array whose
+# `countByEnumeratingWithState:objects:count:` encodes as `'Q'` (unsigned)
+# instead of `'q'` expected by `objc2-foundation 0.2.2` (via `winit 0.30`).
+objc2 = { version = "0.5.2", features = ["relax-sign-encoding"] }
+
+[dev-dependencies]
+tempdir.workspace = true
+
+[lints]
+workspace = true

@@ -117,7 +117,7 @@ fn query_worker_status(runtime_path: &Path) -> Result<WorkerStatusPayload> {
     let mut client = connect_to_worker(runtime_path)?;
     match client.send_sync(IPCEvent::QueryStatus)? {
         IPCEvent::StatusResponse(status) => Ok(status),
-        unexpected => bail!("unexpected IPC response from worker: {:?}", unexpected),
+        unexpected => bail!("unexpected IPC response from worker: {unexpected:?}"),
     }
 }
 

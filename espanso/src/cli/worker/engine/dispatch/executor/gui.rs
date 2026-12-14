@@ -50,7 +50,7 @@ pub enum GuiLauncherError {
     MissingGuiSupport,
 }
 
-#[cfg(test)]
+#[cfg(all(test, not(any(feature = "gui", feature = "gui-wayland"))))]
 mod tests {
     use super::*;
 

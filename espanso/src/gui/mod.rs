@@ -27,7 +27,7 @@ pub mod modulo;
 
 /// Returns whether standalone GUI support is compiled into this binary.
 pub const fn is_gui_feature_enabled() -> bool {
-    false
+    cfg!(any(feature = "gui", feature = "gui-wayland"))
 }
 
 /// Builds the command to invoke `espanso gui` with optional section and path overrides.

@@ -26,7 +26,7 @@ use std::{
 
 const DAEMON_LOCK_NAME: &str = "espanso-daemon";
 const WORKER_LOCK_NAME: &str = "espanso-worker";
-#[allow(dead_code)]
+#[cfg_attr(not(any(feature = "gui", feature = "gui-wayland")), allow(dead_code))]
 const GUI_LOCK_NAME: &str = "espanso-gui";
 
 fn lock_file_path(runtime_dir: &Path, name: &str) -> PathBuf {
@@ -85,13 +85,13 @@ pub fn acquire_worker_lock(runtime_dir: &Path) -> Option<Lock> {
     Lock::acquire(runtime_dir, WORKER_LOCK_NAME)
 }
 
-#[allow(dead_code)]
+#[cfg_attr(not(any(feature = "gui", feature = "gui-wayland")), allow(dead_code))]
 pub fn acquire_gui_lock(runtime_dir: &Path) -> Option<Lock> {
     Lock::acquire(runtime_dir, GUI_LOCK_NAME)
 }
 
 /// Non-panicking probe that checks whether the daemon lock is currently held.
-#[allow(dead_code)]
+#[cfg_attr(not(any(feature = "gui", feature = "gui-wayland")), allow(dead_code))]
 pub fn is_daemon_lock_held(runtime_dir: &Path) -> bool {
     match Lock::try_acquire(runtime_dir, DAEMON_LOCK_NAME) {
         Ok(Some(lock)) => {

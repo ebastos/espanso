@@ -22,16 +22,13 @@ use std::process::Command;
 
 pub(crate) fn validate_git_input(value: &str, field_name: &str) -> Result<()> {
     if value.is_empty() {
-        bail!("{} cannot be empty", field_name);
+        bail!("{field_name} cannot be empty");
     }
     if value.starts_with('-') {
-        bail!("{} cannot start with '-'", field_name);
+        bail!("{field_name} cannot start with '-'");
     }
     if value.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        bail!(
-            "{} cannot contain whitespace or control characters",
-            field_name
-        );
+        bail!("{field_name} cannot contain whitespace or control characters");
     }
     Ok(())
 }

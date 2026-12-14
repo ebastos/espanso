@@ -76,6 +76,7 @@ static CLI_HANDLERS: LazyLock<Vec<CliModule>> = LazyLock::new(|| {
         cli::package::new(),
         cli::match_cli::new(),
         cli::cmd::new(),
+        cli::gui::new(),
     ]
 });
 
@@ -161,6 +162,11 @@ fn main() {
 such as 'config/default.yml' or 'match/base.yml'.
 For convenience, you can also specify the name directly and Espanso will figure out the path.
 For example, specifying 'email' is equivalent to 'match/email.yml'."#))
+    )
+    .subcommand(
+        SubCommand::with_name("gui")
+            .about("Open the Espanso standalone GUI")
+            .arg(gui_section_arg()),
     )
     .subcommand(
       SubCommand::with_name("daemon")

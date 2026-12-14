@@ -28,6 +28,10 @@ wayland = [
     "espanso-info/wayland",
 ]
 
+# Compile the standalone iced GUI (`espanso gui`).
+gui = ["espanso-gui/x11", "espanso-gui/wayland"]
+gui-wayland = ["espanso-gui/wayland"]
+
 # Compile modulo and all its dependencies (including wxWidgets). If you don't
 # enable it, features like Forms and Search might not be available.
 modulo = [
@@ -50,6 +54,7 @@ espanso-modulo = { path = "../espanso-modulo", optional = true }
 espanso-kvs = { path = "../espanso-kvs" }
 espanso-engine = { path = "../espanso-engine" }
 espanso-package = { path = "../espanso-package" }
+espanso-gui = { path = "../espanso-gui", optional = true, default-features = false }
 simplelog = "0.9.0"
 log.workspace = true
 anyhow.workspace = true
@@ -68,9 +73,9 @@ dialoguer = "0.8.0"
 colored = "2.0.0"
 tempdir.workspace = true
 notify = "4.0.17"
-opener = "0.5.0"
+opener.workspace = true
 sysinfo = "0.28.4"
-rusqlite = { version = "0.29.0", features = ["bundled"] }
+rusqlite.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 widestring.workspace = true
