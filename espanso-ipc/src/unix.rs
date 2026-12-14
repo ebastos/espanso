@@ -25,7 +25,10 @@ use std::{
     io::Write,
     os::unix::net::{UnixListener, UnixStream},
     path::Path,
+    time::Duration,
 };
+
+const IPC_CLIENT_TIMEOUT: Duration = Duration::from_secs(3);
 
 use crate::{EventHandler, IPCClient, IPCServer};
 
@@ -109,6 +112,8 @@ impl UnixIPCClient {
     pub fn new(id: &str, parent_dir: &Path) -> Result<Self> {
         let socket_path = parent_dir.join(format!("{id}.sock"));
         let stream = UnixStream::connect(socket_path)?;
+        stream.set_read_timeout(Some(IPC_CLIENT_TIMEOUT))?;
+        stream.set_write_timeout(Some(IPC_CLIENT_TIMEOUT))?;
 
         Ok(Self { stream })
     }
@@ -142,5 +147,30 @@ impl<Event: Serialize + DeserializeOwned> IPCClient<Event> for UnixIPCClient {
         self.stream.flush()?;
 
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn client_sets_read_and_write_timeouts() {
+        let dir = std::env::temp_dir();
+        let id = format!("testespansoipctimeout_{}", std::process::id());
+        let socket_path = dir.join(format!("{id}.sock"));
+        let _ = std::fs::remove_file(&socket_path);
+        let _listener = UnixListener::bind(&socket_path).unwrap();
+
+        let client = UnixIPCClient::new(&id, &dir).unwrap();
+        assert_eq!(
+            client.stream.read_timeout().unwrap(),
+            Some(IPC_CLIENT_TIMEOUT)
+        );
+        assert_eq!(
+            client.stream.write_timeout().unwrap(),
+            Some(IPC_CLIENT_TIMEOUT)
+        );
+        let _ = std::fs::remove_file(&socket_path);
     }
 }

@@ -32,8 +32,21 @@ pub enum IPCEvent {
     ToggleRequest,
     OpenSearchBar,
     OpenConfigFolder,
+    ReloadRequest,
+    OpenGui(Option<String>),
+    QueryStatus,
+    StatusResponse(WorkerStatusPayload),
 
     RequestMatchExpansion(RequestMatchExpansionPayload),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WorkerStatusPayload {
+    pub is_enabled: bool,
+    pub is_secure_input_enabled: bool,
+    pub secure_input_app: Option<String>,
+    pub loaded_match_count: usize,
+    pub non_fatal_error_count: usize,
 }
 
 #[derive(Debug, Serialize, Deserialize)]

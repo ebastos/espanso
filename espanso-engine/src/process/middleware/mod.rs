@@ -39,5 +39,6 @@ pub mod open_config;
 pub mod render;
 pub mod search;
 pub mod stats;
+pub mod status_observer;
 pub mod suppress;
 pub mod undo;

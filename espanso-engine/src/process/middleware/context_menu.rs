@@ -34,17 +34,26 @@ const CONTEXT_ITEM_SECURE_INPUT_TRIGGER_WORKAROUND: u32 = 5;
 const CONTEXT_ITEM_OPEN_SEARCH: u32 = 6;
 const CONTEXT_ITEM_SHOW_LOGS: u32 = 7;
 const CONTEXT_ITEM_OPEN_CONFIG_FOLDER: u32 = 8;
+const CONTEXT_ITEM_OPEN_GUI: u32 = 9;
+
+/// Configuration options for [`ContextMenuMiddleware`].
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ContextMenuOptions {
+    pub has_gui: bool,
+}
 
 pub struct ContextMenuMiddleware {
     is_enabled: RefCell<bool>,
     is_secure_input_enabled: RefCell<bool>,
+    options: ContextMenuOptions,
 }
 
 impl ContextMenuMiddleware {
-    pub fn new() -> Self {
+    pub fn new(options: ContextMenuOptions) -> Self {
         Self {
             is_enabled: RefCell::new(true),
             is_secure_input_enabled: RefCell::new(false),
+            options,
         }
     }
 }
@@ -78,6 +87,16 @@ impl Middleware for ContextMenuMiddleware {
                         id: CONTEXT_ITEM_OPEN_SEARCH,
                         label: "Open search bar".to_string(),
                     }),
+                ];
+
+                if self.options.has_gui {
+                    items.push(MenuItem::Simple(SimpleMenuItem {
+                        id: CONTEXT_ITEM_OPEN_GUI,
+                        label: "Open Espanso...".to_string(),
+                    }));
+                }
+
+                items.extend([
                     MenuItem::Separator,
                     MenuItem::Simple(SimpleMenuItem {
                         id: CONTEXT_ITEM_RELOAD,
@@ -96,7 +115,7 @@ impl Middleware for ContextMenuMiddleware {
                         id: CONTEXT_ITEM_EXIT,
                         label: "Exit espanso".to_string(),
                     }),
-                ];
+                ]);
 
                 if *is_secure_input_enabled {
                     items.insert(
@@ -175,7 +194,11 @@ impl Middleware for ContextMenuMiddleware {
                         ));
                         Event::caused_by(event.source_id, EventType::NOOP)
                     }
-                    9_u32..=u32::MAX => {
+                    CONTEXT_ITEM_OPEN_GUI => {
+                        dispatch(Event::caused_by(event.source_id, EventType::ShowGui(None)));
+                        Event::caused_by(event.source_id, EventType::NOOP)
+                    }
+                    10_u32..=u32::MAX => {
                         // Should be unreachable, given there are no other options
                         unreachable!()
                     }
@@ -199,5 +222,98 @@ impl Middleware for ContextMenuMiddleware {
             }
             _ => event,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::event::input::ContextMenuClickedEvent;
+
+    use super::*;
+
+    #[test]
+    fn includes_open_gui_entry_when_has_gui_is_true_and_dispatches_show_gui() {
+        let middleware = ContextMenuMiddleware::new(ContextMenuOptions { has_gui: true });
+        let mut dispatched = Vec::new();
+
+        let menu_event = middleware.next(
+            Event::caused_by(1, EventType::TrayIconClicked),
+            &mut |evt| {
+                dispatched.push(evt);
+            },
+        );
+        assert!(dispatched.is_empty());
+
+        let EventType::ShowContextMenu(show_menu) = menu_event.etype else {
+            panic!("expected ShowContextMenu event");
+        };
+
+        let search_index = show_menu
+            .items
+            .iter()
+            .position(|item| {
+                matches!(
+                    item,
+                    MenuItem::Simple(SimpleMenuItem {
+                        id: CONTEXT_ITEM_OPEN_SEARCH,
+                        label,
+                    }) if label == "Open search bar"
+                )
+            })
+            .expect("expected Open search bar menu item");
+
+        assert_eq!(
+            show_menu.items.get(search_index + 1),
+            Some(&MenuItem::Simple(SimpleMenuItem {
+                id: CONTEXT_ITEM_OPEN_GUI,
+                label: "Open Espanso...".to_string(),
+            }))
+        );
+
+        let click_out = middleware.next(
+            Event::caused_by(
+                42,
+                EventType::ContextMenuClicked(ContextMenuClickedEvent {
+                    context_item_id: CONTEXT_ITEM_OPEN_GUI,
+                }),
+            ),
+            &mut |evt| {
+                dispatched.push(evt);
+            },
+        );
+
+        assert_eq!(click_out.source_id, 42);
+        assert!(matches!(click_out.etype, EventType::NOOP));
+        assert_eq!(dispatched.len(), 1);
+        assert_eq!(dispatched[0].source_id, 42);
+        assert!(matches!(dispatched[0].etype, EventType::ShowGui(None)));
+    }
+
+    #[test]
+    fn omits_open_gui_entry_when_has_gui_is_false() {
+        let middleware = ContextMenuMiddleware::new(ContextMenuOptions { has_gui: false });
+        let mut dispatched = Vec::new();
+
+        let menu_event = middleware.next(
+            Event::caused_by(1, EventType::TrayIconClicked),
+            &mut |evt| {
+                dispatched.push(evt);
+            },
+        );
+        assert!(dispatched.is_empty());
+
+        let EventType::ShowContextMenu(show_menu) = menu_event.etype else {
+            panic!("expected ShowContextMenu event");
+        };
+
+        assert!(!show_menu.items.iter().any(|item| {
+            matches!(
+                item,
+                MenuItem::Simple(SimpleMenuItem {
+                    id: CONTEXT_ITEM_OPEN_GUI,
+                    ..
+                })
+            )
+        }));
     }
 }

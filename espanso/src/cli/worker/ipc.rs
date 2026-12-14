@@ -27,10 +27,13 @@ use log::{error, warn};
 
 use crate::ipc::IPCEvent;
 
+use super::engine::process::middleware::status_observer::WorkerStatusTracker;
+
 pub fn initialize_and_spawn(
     runtime_dir: &Path,
     exit_notify: Sender<ExitMode>,
     event_notify: Sender<EventType>,
+    status_tracker: WorkerStatusTracker,
 ) -> Result<()> {
     let server = crate::ipc::create_worker_ipc_server(runtime_dir)?;
 
@@ -57,6 +60,21 @@ pub fn initialize_and_spawn(
 
                         EventHandlerResponse::NoResponse
                     }
+                    IPCEvent::ReloadRequest => {
+                        if let Err(err) = exit_notify.send(ExitMode::RestartWorker) {
+                            error!(
+                "experienced error while sending restart signal from worker ipc handler: {err}"
+              );
+                        }
+
+                        EventHandlerResponse::NoResponse
+                    }
+                    IPCEvent::QueryStatus => EventHandlerResponse::Response(
+                        IPCEvent::StatusResponse(status_tracker.snapshot()),
+                    ),
+                    IPCEvent::OpenGui(section) => {
+                        send_event(&event_notify, EventType::ShowGui(section))
+                    }
                     IPCEvent::DisableRequest => {
                         send_event(&event_notify, EventType::DisableRequest)
                     }
@@ -73,8 +91,7 @@ pub fn initialize_and_spawn(
                             args: payload.args,
                         }),
                     ),
-                    #[allow(unreachable_patterns)]
-                    unexpected_event => {
+                    unexpected_event @ IPCEvent::StatusResponse(_) => {
                         warn!(
                             "received unexpected event in worker ipc handler: {unexpected_event:?}"
                         );

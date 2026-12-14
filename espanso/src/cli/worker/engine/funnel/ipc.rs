@@ -70,6 +70,7 @@ fn is_event_type_allowed(event: &EventType) -> bool {
         EventType::MatchExecRequest(_)
             | EventType::ShowSearchBar
             | EventType::ShowConfigFolder
+            | EventType::ShowGui(_)
             | EventType::DisableRequest
             | EventType::EnableRequest
             | EventType::ToggleRequest

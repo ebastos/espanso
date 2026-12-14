@@ -86,6 +86,7 @@ pub struct CliModuleArgs {
     pub cli_args: Option<ArgMatches>,
 }
 
+#[derive(Debug, Clone, Default)]
 pub struct PathsOverrides {
     pub config: Option<PathBuf>,
     pub runtime: Option<PathBuf>,

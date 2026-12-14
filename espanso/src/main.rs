@@ -143,6 +143,16 @@ fn main() {
             .about("Enable/Disable expansions."))
         .subcommand(SubCommand::with_name("search")
             .about("Open the Espanso's search bar."))
+        .subcommand(SubCommand::with_name("status")
+            .about("Query the running espanso worker status.")
+            .arg(Arg::with_name("json")
+                .long("json")
+                .required(false)
+                .takes_value(false)
+                .help("Output status as JSON")))
+        .subcommand(SubCommand::with_name("gui")
+            .about("Open the Espanso GUI window.")
+            .arg(gui_section_arg()))
     )
     .subcommand(SubCommand::with_name("edit")
         .about("Shortcut to open the default text editor to edit config files")
@@ -658,6 +668,14 @@ SubCommand::with_name("install")
     // bundle on macos, which will not have a subcommand specified.
     clap_instance.print_help().expect("unable to print help");
     std::process::exit(1);
+}
+
+fn gui_section_arg() -> Arg<'static> {
+    Arg::with_name("section")
+        .takes_value(true)
+        .required(false)
+        .possible_values(["matches", "settings", "packages", "tester", "logs"])
+        .help("Optional GUI section to open (matches, settings, packages, tester, logs)")
 }
 
 fn get_path_override(matches: &ArgMatches, argument: &str, env_var: &str) -> Option<PathBuf> {

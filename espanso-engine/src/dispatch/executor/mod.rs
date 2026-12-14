@@ -18,6 +18,7 @@
  */
 
 pub mod context_menu;
+pub mod gui;
 pub mod html_inject;
 pub mod icon_update;
 pub mod image_inject;

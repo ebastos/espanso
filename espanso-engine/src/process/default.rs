@@ -35,11 +35,12 @@ use super::{
         open_config::ConfigPathProvider,
         render::RenderMiddleware,
         stats::StatsMiddleware,
+        status_observer::StatusObserverMiddleware,
     },
-    AltCodeSynthEnabledProvider, DisableOptions, EnabledStatusProvider, MatchFilter,
-    MatchInfoProvider, MatchProvider, MatchResolver, MatchSelector, Matcher,
+    AltCodeSynthEnabledProvider, ContextMenuOptions, DisableOptions, EnabledStatusProvider,
+    MatchFilter, MatchInfoProvider, MatchProvider, MatchResolver, MatchSelector, Matcher,
     MatcherMiddlewareConfigProvider, Middleware, ModifierStateProvider, Multiplexer,
-    NotificationManager, PathProvider, Processor, Renderer, UndoEnabledProvider,
+    NotificationManager, PathProvider, Processor, Renderer, StatusObserver, UndoEnabledProvider,
 };
 use crate::{
     event::{Event, EventType},
@@ -80,6 +81,8 @@ impl<'a> DefaultProcessor<'a> {
         match_resolver: &'a dyn MatchResolver,
         notification_manager: &'a dyn NotificationManager,
         alt_code_synth_enabled_provider: &'a dyn AltCodeSynthEnabledProvider,
+        status_observer: &'a dyn StatusObserver,
+        context_menu_options: ContextMenuOptions,
     ) -> Self {
         Self {
             event_queue: VecDeque::new(),
@@ -87,6 +90,7 @@ impl<'a> DefaultProcessor<'a> {
                 Box::new(EventsDiscardMiddleware::new()),
                 Box::new(DisableMiddleware::new(disable_options)),
                 Box::new(IconStatusMiddleware::new()),
+                Box::new(StatusObserverMiddleware::new(status_observer)),
                 Box::new(AltCodeSynthesizerMiddleware::new(
                     alt_code_synth_enabled_provider,
                 )),
@@ -97,7 +101,7 @@ impl<'a> DefaultProcessor<'a> {
                 )),
                 Box::new(MatchExecRequestMiddleware::new(match_resolver)),
                 Box::new(SuppressMiddleware::new(enabled_status_provider)),
-                Box::new(ContextMenuMiddleware::new()),
+                Box::new(ContextMenuMiddleware::new(context_menu_options)),
                 Box::new(HotKeyMiddleware::new()),
                 Box::new(MatchSelectMiddleware::new(
                     match_filter,

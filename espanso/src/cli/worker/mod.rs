@@ -30,7 +30,10 @@ use crate::{
     lock::acquire_worker_lock,
 };
 
-use self::ui::util::convert_icon_paths_to_tray_vec;
+use self::{
+    engine::process::middleware::status_observer::WorkerStatusTracker,
+    ui::util::convert_icon_paths_to_tray_vec,
+};
 
 use super::{CliModule, CliModuleArgs};
 
@@ -63,6 +66,9 @@ fn worker_main(args: CliModuleArgs) -> i32 {
     prevent_running_as_root_on_macos();
 
     let paths = args.paths.expect("missing paths in worker main");
+    let paths_overrides = args
+        .paths_overrides
+        .expect("missing paths_overrides in worker main");
     let cli_args = args.cli_args.expect("missing cli_args in worker main");
 
     // When restarted, the daemon passes the reason why the worker was restarted (config_change, etc)
@@ -82,6 +88,16 @@ fn worker_main(args: CliModuleArgs) -> i32 {
     let match_store = args
         .match_store
         .expect("missing match store in worker main");
+    let loaded_match_count = match_store
+        .query(config_store.default().match_paths())
+        .matches
+        .len();
+    let non_fatal_error_count: usize = args
+        .non_fatal_errors
+        .iter()
+        .map(|set| set.errors.len())
+        .sum();
+    let status_tracker = WorkerStatusTracker::new(loaded_match_count, non_fatal_error_count);
 
     // TODO: show config loading errors in a GUI, if any
 
@@ -130,6 +146,7 @@ fn worker_main(args: CliModuleArgs) -> i32 {
     // Initialize the engine on another thread and start it
     let engine_handle = engine::initialize_and_spawn(
         paths.clone(),
+        paths_overrides,
         config_store,
         match_store,
         remote,
@@ -139,12 +156,18 @@ fn worker_main(args: CliModuleArgs) -> i32 {
         use_evdev_backend,
         start_reason,
         ipc_event_receiver,
+        status_tracker.clone(),
     )
     .expect("unable to initialize engine");
 
     // Setup the IPC server
-    ipc::initialize_and_spawn(&paths.runtime, engine_exit_notify.clone(), ipc_event_notify)
-        .expect("unable to initialize IPC server");
+    ipc::initialize_and_spawn(
+        &paths.runtime,
+        engine_exit_notify.clone(),
+        ipc_event_notify,
+        status_tracker,
+    )
+    .expect("unable to initialize IPC server");
 
     // If specified, automatically monitor the daemon status and
     // terminate the worker if the daemon terminates

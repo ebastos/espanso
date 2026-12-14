@@ -31,36 +31,41 @@ use espanso_ui::{event::UIEvent, UIRemote};
 use log::{debug, error, info, warn};
 
 use crate::{
-    cli::worker::{
-        context::Context,
-        engine::{
-            dispatch::executor::{
-                clipboard_injector::ClipboardInjectorAdapter,
-                context_menu::ContextMenuHandlerAdapter, event_injector::EventInjectorAdapter,
-                icon::IconHandlerAdapter, key_injector::KeyInjectorAdapter,
-                secure_input::SecureInputManagerAdapter, text_ui::TextUIHandlerAdapter,
-            },
-            process::middleware::{
-                image_resolve::PathProviderAdapter,
-                match_select::MatchSelectorAdapter,
-                matcher::{
-                    convert::MatchConverter,
-                    regex::{RegexMatcherAdapter, RegexMatcherAdapterOptions},
-                    rolling::{RollingMatcherAdapter, RollingMatcherAdapterOptions},
+    cli::{
+        worker::{
+            context::Context,
+            engine::{
+                dispatch::executor::{
+                    clipboard_injector::ClipboardInjectorAdapter,
+                    context_menu::ContextMenuHandlerAdapter, event_injector::EventInjectorAdapter,
+                    gui::GuiLauncherAdapter, icon::IconHandlerAdapter,
+                    key_injector::KeyInjectorAdapter, secure_input::SecureInputManagerAdapter,
+                    text_ui::TextUIHandlerAdapter,
                 },
-                multiplex::MultiplexAdapter,
-                open_config::ConfigPathProviderAdapter,
-                render::{
-                    extension::{
-                        choice::ChoiceSelectorAdapter, clipboard::ClipboardAdapter,
-                        form::FormProviderAdapter,
+                process::middleware::{
+                    image_resolve::PathProviderAdapter,
+                    match_select::MatchSelectorAdapter,
+                    matcher::{
+                        convert::MatchConverter,
+                        regex::{RegexMatcherAdapter, RegexMatcherAdapterOptions},
+                        rolling::{RollingMatcherAdapter, RollingMatcherAdapterOptions},
                     },
-                    RendererAdapter,
+                    multiplex::MultiplexAdapter,
+                    open_config::ConfigPathProviderAdapter,
+                    render::{
+                        extension::{
+                            choice::ChoiceSelectorAdapter, clipboard::ClipboardAdapter,
+                            form::FormProviderAdapter,
+                        },
+                        RendererAdapter,
+                    },
+                    status_observer::WorkerStatusTracker,
                 },
             },
+            match_cache::{CombinedMatchCache, MatchCache},
+            ui::notification::NotificationManager,
         },
-        match_cache::{CombinedMatchCache, MatchCache},
-        ui::notification::NotificationManager,
+        PathsOverrides,
     },
     common_flags::{
         WORKER_START_REASON_CONFIG_CHANGED, WORKER_START_REASON_KEYBOARD_LAYOUT_CHANGED,
@@ -80,6 +85,7 @@ pub mod process;
 #[allow(clippy::too_many_arguments)]
 pub fn initialize_and_spawn(
     paths: Paths,
+    paths_overrides: PathsOverrides,
     config_store: Box<dyn ConfigStore>,
     match_store: Box<dyn MatchStore>,
     ui_remote: Box<dyn UIRemote>,
@@ -89,6 +95,7 @@ pub fn initialize_and_spawn(
     use_evdev_backend: bool,
     start_reason: Option<String>,
     ipc_event_receiver: Receiver<EventType>,
+    status_tracker: WorkerStatusTracker,
 ) -> Result<JoinHandle<ExitMode>> {
     let handle = std::thread::Builder::new()
         .name("engine thread".to_string())
@@ -252,6 +259,10 @@ pub fn initialize_and_spawn(
                 &combined_match_cache,
                 &notification_manager,
                 &config_manager,
+                &status_tracker,
+                espanso_engine::process::ContextMenuOptions {
+                    has_gui: crate::gui::is_gui_feature_enabled(),
+                },
             );
 
             let event_injector = EventInjectorAdapter::new(&*injector, &config_manager);
@@ -262,6 +273,7 @@ pub fn initialize_and_spawn(
             let icon_adapter = IconHandlerAdapter::new(&*ui_remote);
             let secure_input_adapter = SecureInputManagerAdapter::new();
             let text_ui_adapter = TextUIHandlerAdapter::new(&modulo_text_ui, &paths);
+            let gui_launcher_adapter = GuiLauncherAdapter::new(paths_overrides);
             let dispatcher = espanso_engine::dispatch::default(
                 &event_injector,
                 &clipboard_injector,
@@ -273,6 +285,7 @@ pub fn initialize_and_spawn(
                 &icon_adapter,
                 &secure_input_adapter,
                 &text_ui_adapter,
+                &gui_launcher_adapter,
             );
 
             // Disable previously granted linux capabilities if not needed anymore
